@@ -2,7 +2,7 @@
 __pycache__/
 *.py[cod]
 *$py.class
-
+updater.sh
 # C extensions
 *.so
 *.pyd
@@ -113,7 +113,8 @@ docs/_build/
 # Installer logs
 pip-log.txt
 pip-delete-this-directory.txt# Subs dir
-
+Modelfile.*
+Modelfile.deep
 subscriptions/
 
 AGENTS.md

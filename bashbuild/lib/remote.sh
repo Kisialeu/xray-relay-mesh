@@ -22,31 +22,73 @@ REMOTE
 
 remote_lock_acquire() {
     local host="$1" deploy_dir="$2" run_id="$3"
+    local stale_after="${MESH_LOCK_STALE_SECONDS:-1800}"
     mesh_validate_deploy_dir "$deploy_dir" || return 1
     mesh_validate_run_id "$run_id" || return 1
-    remote_bash "$host" "$deploy_dir" "$run_id" <<'REMOTE'
+    [[ "$stale_after" =~ ^[1-9][0-9]*$ ]] \
+        || { error "invalid MESH_LOCK_STALE_SECONDS: $stale_after"; return 1; }
+    remote_bash "$host" "$deploy_dir" "$run_id" "$stale_after" <<'REMOTE'
 set -euo pipefail
-lock_dir="$1/.deploy.lock"
-sudo install -d -m 0755 "$1"
+deploy_dir=$1
+run_id=$2
+stale_after=$3
+lock_dir="$deploy_dir/.deploy.lock"
+
+sudo install -d -m 0755 "$deploy_dir"
+
 if ! sudo mkdir "$lock_dir" 2>/dev/null; then
-    printf 'deployment lock already held: %s\n' "$lock_dir" >&2
-    sudo cat "$lock_dir/run-id" 2>/dev/null >&2 || true
+    if [ ! -d "$lock_dir" ]; then
+        printf 'deployment lock path is not a directory: %s\n' "$lock_dir" >&2
+        exit 1
+    fi
+    owner=$(sudo cat "$lock_dir/run-id" 2>/dev/null || true)
+    now=$(date +%s)
+    mtime=$(sudo stat -c %Y "$lock_dir" 2>/dev/null || sudo stat -f %m "$lock_dir" 2>/dev/null || printf '0')
+    age=$((now - mtime))
+    [ "$age" -ge 0 ] || age=0
+    if [ -n "$owner" ] && [ "$age" -lt "$stale_after" ]; then
+        printf 'deployment lock held by run %s (%ss old): %s\n' "$owner" "$age" "$lock_dir" >&2
+        exit 1
+    fi
+    if [ -n "$owner" ]; then
+        printf 'reclaiming stale deployment lock from run %s (%ss old): %s\n' "$owner" "$age" "$lock_dir" >&2
+    else
+        printf 'reclaiming deployment lock with no owner (%ss old): %s\n' "$age" "$lock_dir" >&2
+    fi
+    steal_dir="$lock_dir.stale.$$"
+    if ! sudo mv "$lock_dir" "$steal_dir" 2>/dev/null; then
+        printf 'deployment lock changed concurrently: %s\n' "$lock_dir" >&2
+        exit 1
+    fi
+    sudo rm -rf -- "$steal_dir"
+    if ! sudo mkdir "$lock_dir" 2>/dev/null; then
+        printf 'deployment lock acquired by another run: %s\n' "$lock_dir" >&2
+        exit 1
+    fi
+fi
+
+if ! printf '%s\n' "$run_id" | sudo tee "$lock_dir/run-id" >/dev/null; then
+    sudo rm -rf -- "$lock_dir"
+    printf 'failed to write lock owner: %s\n' "$lock_dir" >&2
     exit 1
 fi
-printf '%s\n' "$2" | sudo tee "$lock_dir/run-id" >/dev/null
+sudo chmod 0600 "$lock_dir/run-id"
 REMOTE
 }
 
 remote_lock_release() {
     local host="$1" deploy_dir="$2" run_id="$3"
+    mesh_validate_deploy_dir "$deploy_dir" || return 1
+    mesh_validate_run_id "$run_id" || return 1
     remote_bash "$host" "$deploy_dir" "$run_id" <<'REMOTE'
 set -euo pipefail
 lock_dir="$1/.deploy.lock"
+[ -d "$lock_dir" ] || exit 0
 owner=$(sudo cat "$lock_dir/run-id" 2>/dev/null || true)
 if [ "$owner" = "$2" ]; then
     sudo rm -rf -- "$lock_dir"
 else
-    printf 'refusing to release lock owned by run %s\n' "$owner" >&2
+    printf 'refusing to release lock owned by run %s: %s\n' "${owner:-unknown}" "$lock_dir" >&2
     exit 1
 fi
 REMOTE

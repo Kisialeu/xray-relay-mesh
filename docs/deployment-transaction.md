@@ -4,7 +4,7 @@ Each component uses an explicit, serial transaction:
 
 1. Render into a local stage created by `stage_create`.
 2. Write a deterministic `.mesh-manifest` containing relative path, mode, and SHA-256 digest.
-3. Run remote preflight and acquire `<deploy-dir>/.deploy.lock`.
+3. Run remote preflight and acquire `<deploy-dir>/.deploy.lock`, writing the run id to `run-id`; a lock older than `MESH_LOCK_STALE_SECONDS` (default 1800) is reclaimed as stale.
 4. Upload to `<deploy-dir>/.staging/<run-id>`.
 5. Validate the staged Compose and component configuration before promotion.
 6. Compare the staged manifest with the active manifest and stop on a true no-op.

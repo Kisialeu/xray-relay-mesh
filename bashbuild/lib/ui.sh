@@ -190,6 +190,7 @@ mesh_ui_run() {
         printf '  6) Status\n'
         printf '  7) Local checks\n'
         printf '  8) Host and infrastructure management\n'
+        printf '  9) Clear deploy manifests and locks (all nodes)\n'
         printf '  q) Quit\n'
         read -r -p 'Choose a section: ' choice || return 0
         case "$choice" in
@@ -205,6 +206,7 @@ mesh_ui_run() {
                 ;;
             7) mesh_ui_exec check; mesh_ui_pause ;;
             8) mesh_ui_management_menu ;;
+            9) mesh_ui_confirm "Delete .mesh-manifest and .deploy.lock on every node?" && mesh_ui_exec node clear-state --yes; mesh_ui_pause ;;
             q|Q|0) return 0 ;;
             *) error "invalid option: $choice" ;;
         esac

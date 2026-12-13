@@ -676,7 +676,8 @@
     const bucket = ranges[requestedRange].bucket;
     const doubled = requestedRange * 2 <= MAX_RANGE;
     try {
-      const pollBucket = Math.max(60, Math.ceil(requestedRange / 48 / 60) * 60);
+      // server rejects poll_bucket above 86400, which the 90d range would otherwise exceed
+      const pollBucket = Math.min(86400, Math.max(60, Math.ceil(requestedRange / 48 / 60) * 60));
       const data = await api(`/api/dashboard?seconds=${requestedRange}&bucket=${bucket}&traffic_seconds=${doubled ? requestedRange * 2 : requestedRange}&poll_bucket=${pollBucket}`);
       const traffic = data.traffic;
       const summary = data;

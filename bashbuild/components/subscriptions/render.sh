@@ -217,7 +217,7 @@ build_all_links() {
             fi
         done <<< "$direct_nodes"
 
-        while IFS=$'\t' read -r entry_name entry_display entry_host peer_name peer_display relay_port; do
+        while IFS=$'\t' read -r entry_name _ entry_host peer_name peer_display relay_port; do
             [ -z "$entry_name" ] && continue
             user_relay_visible "$file" "$entry_name" "$peer_name" "$email" || continue
             printf '%s\t%s\n' "$email" \
@@ -255,7 +255,7 @@ build_all_singbox_outbounds() {
                 printf '%s\t%s\n' "$email" "$(build_singbox_hysteria2_outbound "hysteria-${name}" "$email" "$uuid" "$host" "$port" "$tls_domain" "$hysteria_obfs_password")"
             fi
         done <<< "$direct_nodes"
-        while IFS=$'\t' read -r entry_name entry_display entry_host peer_name peer_display relay_port; do
+        while IFS=$'\t' read -r entry_name _ entry_host peer_name peer_display relay_port; do
             [ -z "$entry_name" ] && continue
             user_relay_visible "$file" "$entry_name" "$peer_name" "$email" || continue
             printf '%s\t%s\n' "$email" "$(build_singbox_vless_outbound "vless-${peer_name}-via-${entry_name}" "$uuid" "$entry_host" "$relay_port" "$pubkey" "$sni" "$short_id" "$fp")"

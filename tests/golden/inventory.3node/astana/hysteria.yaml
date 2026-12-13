@@ -2,7 +2,7 @@ listen: ":443"
 
 acme:
   domains:
-    - "istanbul.hysteria.example.com"
+    - "kz.paravozik.click"
   email: "admin@example.com"
   type: http
   dir: /acme
@@ -38,4 +38,4 @@ outbounds:
 
 trafficStats:
   listen: ":9999"
-  secret: ""
+  secret: "d7568b58d0774f3c92c41a3fcbde2d79c2325c6e6fec1a7c08d4d8ab00751d92"

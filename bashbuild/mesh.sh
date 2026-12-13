@@ -27,6 +27,7 @@ Usage:
   ./mesh.sh rollback <component> --node NAME
   ./mesh.sh bootstrap --node NAME
   ./mesh.sh node <prune|remove|reset> --node NAME
+  ./mesh.sh node clear-state [--node NAME]   (all nodes when --node is omitted)
   ./mesh.sh cdn <plan|apply|destroy>
   ./mesh.sh network
   ./mesh.sh stats tunnel
@@ -92,17 +93,30 @@ case "$MESH_CLI_COMMAND" in
         "$MESH_DIR/infrastructure/host/bootstrap.sh" "$MESH_CLI_NODE" "$INVENTORY"
         ;;
     node)
-        [ "${#MESH_CLI_POSITIONAL[@]}" -eq 1 ] || { error "usage: mesh.sh node <prune|remove|reset> --node NAME"; exit 1; }
-        mesh_require_node
-        mesh_guard_non_interactive_change
+        [ "${#MESH_CLI_POSITIONAL[@]}" -eq 1 ] || { error "usage: mesh.sh node <prune|remove|reset|clear-state> [--node NAME]"; exit 1; }
         case "${MESH_CLI_POSITIONAL[0]}" in
-            prune)
-                node_args=("$MESH_CLI_NODE" "$INVENTORY")
+            clear-state)
+                if [ "$MESH_CLI_DRY_RUN" -eq 0 ]; then
+                    mesh_guard_non_interactive_change || exit 1
+                fi
+                node_args=("${MESH_CLI_NODE:-all}" "$INVENTORY")
                 [ "$MESH_CLI_DRY_RUN" -eq 0 ] || node_args+=(--dry-run)
-                "$MESH_DIR/infrastructure/host/prune.sh" "${node_args[@]}"
+                [ "$MESH_CLI_YES" -eq 0 ] || node_args+=(--yes)
+                "$MESH_DIR/infrastructure/host/clear_state.sh" "${node_args[@]}"
                 ;;
-            remove) "$MESH_DIR/infrastructure/host/remove.sh" "$MESH_CLI_NODE" "$INVENTORY" ;;
-            reset) "$MESH_DIR/infrastructure/host/reset.sh" "$MESH_CLI_NODE" "$INVENTORY" ;;
+            prune|remove|reset)
+                mesh_require_node
+                mesh_guard_non_interactive_change
+                case "${MESH_CLI_POSITIONAL[0]}" in
+                    prune)
+                        node_args=("$MESH_CLI_NODE" "$INVENTORY")
+                        [ "$MESH_CLI_DRY_RUN" -eq 0 ] || node_args+=(--dry-run)
+                        "$MESH_DIR/infrastructure/host/prune.sh" "${node_args[@]}"
+                        ;;
+                    remove) "$MESH_DIR/infrastructure/host/remove.sh" "$MESH_CLI_NODE" "$INVENTORY" ;;
+                    reset) "$MESH_DIR/infrastructure/host/reset.sh" "$MESH_CLI_NODE" "$INVENTORY" ;;
+                esac
+                ;;
             *) error "unknown node operation: ${MESH_CLI_POSITIONAL[0]}"; exit 1 ;;
         esac
         ;;
