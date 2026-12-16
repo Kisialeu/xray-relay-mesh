@@ -331,6 +331,9 @@ user_rules:
   - "||mgid.com^"
   - "||contentad.net^"
   - "||zergnet.com^"
+  - "||rustore.ru^"
+  - "||vk-analytics.ru^"
+  - "||max.ru^"
 log:
   compress: false
   localtime: false
