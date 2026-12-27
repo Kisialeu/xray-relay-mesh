@@ -171,7 +171,8 @@ render_xray_config_json() {
               "protocol": "socks",
               "tag": "warp",
               "settings": {
-                "servers": [{"address": "warp", "port": 1080}]
+                "address": "warp",
+                "port": 1080
               },
               "streamSettings": {
                 "sockopt": {
@@ -198,10 +199,12 @@ render_xray_config_json() {
               }
             },
             {
-              "protocol": "blackhole",
+              "protocol": "freedom",
               "tag": "block",
               "settings": {
-                "response": {"type": "http"}
+                "firewall": [
+                  {"action": "block", "reply": {"type": "http"}}
+                ]
               }
             }
           ],
