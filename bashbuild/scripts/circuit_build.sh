@@ -4,9 +4,9 @@
 # mesh.sh circuit build [--inventory PATH] [--output DIR]
 #
 # Downloads the signed circuit catalog from the directory node, verifies the
-# operator signature, randomly selects one Guard, one Middle, and one Exit node
-# matching their roles, generates a circuit_id, and writes the circuit
-# description to <output>/circuit.json (default: var/circuit/<circuit_id>/).
+# operator signature, selects one Guard, (circuit.length - 2) Middle hops, and
+# one Exit node matching their roles, generates a circuit_id, and writes the
+# circuit description to <output>/circuit.json (default: var/circuit/<circuit_id>/).
 #
 # This is Option A from the issue (Xray-native chaining): each hop is a
 # separate VLESS/Reality tunnel. The client only needs to know the chain and
@@ -57,7 +57,7 @@ circuit_verify_catalog() {
     local inventory="$1" token catalog canonical expected actual
     token=$(inv_stats_token "$inventory")
     catalog="$(cat)"
-    canonical=$(printf '%s' "$catalog" | jq -c 'del(.signature, .signature_algorithm) | with_entries(.key as $k | .key = $k) | to_entries | sort_by(.key) | from_entries' 2>/dev/null) || {
+    canonical=$(printf '%s' "$catalog" | jq -S -c 'del(.signature, .signature_algorithm)' 2>/dev/null) || {
         error "catalog is not valid JSON"; return 1;
     }
     expected=$(printf '%s' "$catalog" | jq -r '.signature // empty' 2>/dev/null)
@@ -78,7 +78,7 @@ circuit_select_node() {
     local role="$1" selection="$2" circuit_id="$3"
     local nodes count idx
     nodes=$(cat)
-    count=$(printf '%s' "$nodes" | jq -r --arg r "$role" '[.nodes[] | select(.roles | index($r) and .online == true)] | length')
+    count=$(printf '%s' "$nodes" | jq -r --arg r "$role" '[.nodes[] | select((.roles | index($r)) and .online == true)] | length')
     [ "$count" -gt 0 ] || { error "no online nodes with role '$role' in catalog"; return 1; }
 
     case "$selection" in
@@ -97,17 +97,59 @@ circuit_select_node() {
     esac
 
     printf '%s' "$nodes" | jq -c --arg r "$role" --argjson idx "$idx" '
-        [.nodes[] | select(.roles | index($r) and .online == true)]
+        [.nodes[] | select((.roles | index($r)) and .online == true)]
         | .[$idx]
     '
 }
 
-# Build a 3-hop circuit: Guard -> Middle -> Exit.
-# Writes circuit.json to the output directory and prints its path.
+# Select one node for a role from the verified catalog JSON (stdin),
+# excluding nodes whose names appear in $4 (space-separated).
+# Prints the selected node's JSON object to stdout.
+circuit_select_node_excluding() {
+    local role="$1" selection="$2" circuit_id="$3" exclude="$4"
+    local nodes count idx
+    nodes=$(cat)
+    count=$(printf '%s' "$nodes" | jq -r --arg r "$role" --arg e "$exclude" '
+        [.nodes[] | select((.roles | index($r)) and .online == true) | select(.name as $n | ($e | split(" ") | index($n)) | not)] | length
+    ')
+    [ "$count" -gt 0 ] || { error "no online nodes with role '$role' in catalog (excluding: $exclude)"; return 1; }
+
+    case "$selection" in
+        random)
+            idx=$(( RANDOM % count ))
+            ;;
+        round_robin)
+            idx=$(( circuit_id % count ))
+            ;;
+        latency)
+            idx=$(( RANDOM % count ))
+            ;;
+        *)
+            error "unknown circuit selection policy: $selection"; return 1 ;;
+    esac
+
+    printf '%s' "$nodes" | jq -c --arg r "$role" --arg e "$exclude" --argjson idx "$idx" '
+        [.nodes[] | select((.roles | index($r)) and .online == true) | select(.name as $n | ($e | split(" ") | index($n)) | not)]
+        | .[$idx]
+    '
+}
+
+# Render one hop object from a node JSON object.
+circuit_hop_json() {
+    local node="$1" role="$2" port="$3"
+    printf '%s' "$node" | jq -c --arg role "$role" --argjson port "$port" \
+        '{role: $role, name: .name, host: .host, direct_port: .direct_port, relay_port: $port, circuit_key: .circuit_key, is_directory: .is_directory}'
+}
+
+# Build an N-hop circuit: Guard -> Middle(s) -> Exit, where N = circuit.length
+# (minimum 2: Guard -> Exit). Writes circuit.json to the output directory
+# and prints its path.
 circuit_build() {
     local inventory="$1" output="$2"
-    local catalog_json verified guard middle exit circuit_id
-    local guard_sel mid_sel exit_sel length rotation
+    local catalog_json verified circuit_id length rotation
+    local guard_sel mid_sel exit_sel base
+    local guard middle exit_node chosen exclude hops_json hop_json hop_name hop_port
+    local -a hops=()
 
     inv_validate "$inventory" || return 1
 
@@ -117,19 +159,24 @@ circuit_build() {
     mid_sel=$(inv_circuit_middle_selection "$inventory")
     exit_sel=$(inv_circuit_exit_selection "$inventory")
 
+    [ "$length" -ge 2 ] 2>/dev/null || { error "circuit.length must be >= 2 (got: $length)"; return 1; }
+
     # Directory node must exist to serve the catalog.
     local dir_name
     dir_name=$(inv_directory_nodes "$inventory")
     [ -n "$dir_name" ] || { error "no directory node configured (is_directory=true)"; return 1; }
 
-    # Need at least one node per role.
+    # Need at least one node per role; middle hops = length - 2.
     local need_guard need_middle need_exit
     need_guard=$(inv_circuit_guard_nodes "$inventory" | grep -c . || true)
-    need_middle=$(inv_circuit_middle_nodes "$inventory" | grep -c . || true)
     need_exit=$(inv_circuit_exit_nodes "$inventory" | grep -c . || true)
     [ "$need_guard" -ge 1 ] || { error "no guard role nodes in inventory"; return 1; }
-    [ "$need_middle" -ge 1 ] || { error "no middle role nodes in inventory"; return 1; }
     [ "$need_exit" -ge 1 ] || { error "no exit role nodes in inventory"; return 1; }
+    if [ "$length" -gt 2 ]; then
+        need_middle=$(inv_circuit_middle_nodes "$inventory" | grep -c . || true)
+        [ "$need_middle" -ge 1 ] || { error "no middle role nodes in inventory"; return 1; }
+        [ "$need_middle" -ge $(( length - 2 )) ] || { error "circuit.length=$length needs $(( length - 2 )) middle nodes, only $need_middle available"; return 1; }
+    fi
 
     # Fetch and verify the signed catalog.
     catalog_json=$(circuit_fetch_catalog "$inventory") || return 1
@@ -140,26 +187,34 @@ circuit_build() {
     local circuit_id_num
     circuit_id_num=$$  # simple numeric seed for round_robin
 
-    # Select one node per role.
+    # Select the guard hop.
     guard=$(printf '%s' "$verified" | circuit_select_node guard "$guard_sel" "$circuit_id_num") || return 1
-    middle=$(printf '%s' "$verified" | circuit_select_node middle "$mid_sel" "$circuit_id_num") || return 1
-    exit=$(printf '%s' "$verified" | circuit_select_node exit "$exit_sel" "$circuit_id_num") || return 1
-
-    # Ensure distinct hops.
-    local g_name m_name e_name
-    g_name=$(printf '%s' "$guard" | jq -r '.name')
-    m_name=$(printf '%s' "$middle" | jq -r '.name')
-    e_name=$(printf '%s' "$exit" | jq -r '.name')
-    [ "$g_name" != "$m_name" ] || { error "guard and middle must be distinct nodes"; return 1; }
-    [ "$m_name" != "$e_name" ] || { error "middle and exit must be distinct nodes"; return 1; }
-    [ "$g_name" != "$e_name" ] || { error "guard and exit must be distinct nodes"; return 1; }
-
-    # Relay port to reach each hop = relay_port_base + node.id (same on every node).
-    local base g_port m_port e_port
+    chosen=$(printf '%s' "$guard" | jq -r '.name')
+    exclude="$chosen"
     base=$(inv_relay_port_base "$inventory")
-    g_port=$(( base + $(printf '%s' "$guard" | jq -r '.id') ))
-    m_port=$(( base + $(printf '%s' "$middle" | jq -r '.id') ))
-    e_port=$(( base + $(printf '%s' "$exit" | jq -r '.id') ))
+    hop_port=$(( base + $(printf '%s' "$guard" | jq -r '.id') ))
+    hop_json=$(circuit_hop_json "$guard" "guard" "$hop_port")
+    hops+=("$hop_json")
+
+    # Select middle hops (length - 2), all distinct from each other and from guard/exit.
+    local mid_count=$(( length - 2 ))
+    local i
+    for (( i = 0; i < mid_count; i++ )); do
+        middle=$(printf '%s' "$verified" | circuit_select_node_excluding middle "$mid_sel" "$circuit_id_num" "$exclude") || return 1
+        hop_name=$(printf '%s' "$middle" | jq -r '.name')
+        exclude="$exclude $hop_name"
+        hop_port=$(( base + $(printf '%s' "$middle" | jq -r '.id') ))
+        hop_json=$(circuit_hop_json "$middle" "middle" "$hop_port")
+        hops+=("$hop_json")
+    done
+
+    # Select the exit hop, distinct from all previous hops.
+    exit_node=$(printf '%s' "$verified" | circuit_select_node_excluding exit "$exit_sel" "$circuit_id_num" "$exclude") || return 1
+    hop_port=$(( base + $(printf '%s' "$exit_node" | jq -r '.id') ))
+    hop_json=$(circuit_hop_json "$exit_node" "exit" "$hop_port")
+    hops+=("$hop_json")
+
+    hops_json=$(printf '%s\n' "${hops[@]}" | jq -s -c '.')
 
     mkdir -p "$output"
     chmod 0700 "$output"
@@ -171,12 +226,7 @@ circuit_build() {
         --arg guard_sel "$guard_sel" \
         --arg mid_sel "$mid_sel" \
         --arg exit_sel "$exit_sel" \
-        --argjson guard "$guard" \
-        --argjson middle "$middle" \
-        --argjson exit "$exit" \
-        --argjson g_port "$g_port" \
-        --argjson m_port "$m_port" \
-        --argjson e_port "$e_port" \
+        --argjson hops "$hops_json" \
         '{
             circuit_id: $circuit_id,
             length: $length,
@@ -185,16 +235,14 @@ circuit_build() {
             middle_selection: $mid_sel,
             exit_selection: $exit_sel,
             built_at: (now | todate),
-            hops: [
-                {role: "guard",  name: $guard.name,  host: $guard.host,  direct_port: $guard.direct_port,  relay_port: $g_port,  circuit_key: $guard.circuit_key,  is_directory: $guard.is_directory},
-                {role: "middle", name: $middle.name, host: $middle.host, direct_port: $middle.direct_port, relay_port: $m_port, circuit_key: $middle.circuit_key, is_directory: $middle.is_directory},
-                {role: "exit",   name: $exit.name,   host: $exit.host,   direct_port: $exit.direct_port,   relay_port: $e_port,  circuit_key: $exit.circuit_key,   is_directory: $exit.is_directory}
-            ],
-            path: "client -> guard -> middle -> exit -> internet"
+            hops: $hops,
+            path: ("client -> " + ([.hops[].role] | join(" -> ")) + " -> internet")
         }' > "$output/circuit.json"
 
     chmod 0600 "$output/circuit.json"
-    success "circuit $circuit_id built: $g_name -> $m_name -> $e_name (output: $output/circuit.json)"
+    local path
+    path=$(printf '%s' "$hops_json" | jq -r '[.name] | join(" -> ")')
+    success "circuit $circuit_id built: $path (output: $output/circuit.json)"
     printf '%s\n' "$output/circuit.json"
 }
 
@@ -221,7 +269,7 @@ circuit_rotate() {
     }
 
     now=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
-    elapsed=$(( $(date -u -d "$now" '+%s') - $(date -u -d "$built_at" '+%s') ))
+    elapsed=$(( $(circuit_epoch "$now") - $(circuit_epoch "$built_at") ))
     if [ "$elapsed" -lt "$rotation" ]; then
         local remaining
         remaining=$(( rotation - elapsed ))
@@ -232,6 +280,13 @@ circuit_rotate() {
 
     info "circuit rotation due (${elapsed}s elapsed >= ${rotation}s rotation interval); rebuilding"
     circuit_build "$inventory" "$output"
+}
+
+# Parse an ISO-8601 UTC timestamp into epoch seconds.
+# GNU date first, BSD date fallback.
+circuit_epoch() {
+    local ts="$1"
+    date -u -d "$ts" '+%s' 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$ts" '+%s' 2>/dev/null
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

@@ -131,6 +131,8 @@ circuit_tun() {
 
     inv_validate "$inventory" || return 1
 
+    mkdir -p "$output"
+
     circuit_json="$output/circuit.json"
     config_json="$output/tun-config.json"
     iface="${CIRCUIT_TUN_INTERFACE:-tun0}"

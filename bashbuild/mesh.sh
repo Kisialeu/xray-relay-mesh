@@ -138,7 +138,7 @@ case "$MESH_CLI_COMMAND" in
         "$MESH_DIR/bashbuild/components/stats/tunnel.sh" "$INVENTORY"
         ;;
     circuit)
-        [ "${#MESH_CLI_POSITIONAL[@]}" -ge 1 ] || { error "usage: mesh.sh circuit <build|rotate> [--output DIR]"; exit 1; }
+        [ "${#MESH_CLI_POSITIONAL[@]}" -ge 1 ] || { error "usage: mesh.sh circuit <build|rotate|tun> [--output DIR]"; exit 1; }
         case "${MESH_CLI_POSITIONAL[0]}" in
             build)
                 # shellcheck source=../scripts/circuit_build.sh

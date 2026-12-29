@@ -139,7 +139,9 @@ def build_catalog(health_by_node_protocol=None, token=""):
         "nodes": circuit_catalog_nodes(health_by_node_protocol),
         "circuit": circuit_params(),
     }
-    canonical = json.dumps(catalog, sort_keys=True, separators=(",", ":"))
+    # Canonical form: compact, recursively key-sorted, UTF-8 (no \uXXXX escaping).
+    # Must match the bash verifier: jq -S -c 'del(.signature, .signature_algorithm)'.
+    canonical = json.dumps(catalog, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     signature = base64.b64encode(
         hmac.new(token.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).digest()
     ).decode("ascii")

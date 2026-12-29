@@ -142,12 +142,14 @@ render_haproxy_cfg() {
         default_target=$(inv_circuit_default_target "$file" "$self")
         if [ -n "$default_target" ]; then
             render_haproxy_circuit_in_block "$self" "$self_relay_port" "$default_target"
-            local tgt_name tgt_host tgt_port
-            tgt_name="${default_target%% *}"
-            rest="${default_target#* }"
-            tgt_host="${rest%% *}"
-            tgt_port="${rest##* }"
-            render_haproxy_circuit_out_block "$tgt_name" "$tgt_host" "$tgt_port"
+            # Render a circuit-out backend for every possible next hop, not
+            # just the default target, so the circuit can be re-pointed at
+            # any peer (issue #19 Phase 5).
+            local tgt_name tgt_host tgt_port rest
+            while read -r tgt_name tgt_host tgt_port; do
+                [ -n "$tgt_name" ] || continue
+                render_haproxy_circuit_out_block "$tgt_name" "$tgt_host" "$tgt_port"
+            done < <(inv_circuit_inter_hop_targets "$file" "$self")
         fi
     fi
 
