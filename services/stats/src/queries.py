@@ -4,7 +4,7 @@ from sqlalchemy import case, func, select
 
 from config import ACTIVE_DURATION, HTTP_TIMEOUT, MIN_ACTIVITY_BYTES, ONLINE_WINDOW, POLL_INTERVAL, RETENTION_DAYS
 from db import session_scope
-from inventory import node_names, node_protocol_pairs
+from inventory import circuit_node_defs, node_names, node_protocol_pairs
 from models import Event, Health, PollRun, Sample, Total
 
 
@@ -545,3 +545,42 @@ def analytics(seconds=86400, bucket=900):
         "activity": activity,
         "hourly": traffic_history(min(28 * 86400, retention), 3600),
     }
+
+
+def circuit_metrics(seconds=86400):
+    """Tunnel traffic metrics for circuit nodes (issue #19, Phase 8): per-node
+    aggregated uplink/downlink over the period, tagged with circuit roles and
+    online status. Nodes without a circuit role are omitted."""
+    now = int(time.time())
+    start = now - int(seconds)
+    nodes = circuit_node_defs()
+    if not nodes:
+        return {"seconds": int(seconds), "nodes": []}
+    names = [node["name"] for node in nodes]
+    availability = _availability_by_node(names)
+    with session_scope() as session:
+        rows = session.execute(
+            select(
+                Sample.node,
+                func.sum(Sample.uplink).label("uplink"),
+                func.sum(Sample.downlink).label("downlink"),
+            )
+            .where(Sample.node.in_(names), Sample.ts >= start)
+            .group_by(Sample.node)
+        ).all()
+    traffic = {row.node: (int(row.uplink or 0), int(row.downlink or 0)) for row in rows}
+    result = []
+    for node in nodes:
+        uplink, downlink = traffic.get(node["name"], (0, 0))
+        protocols = availability.get(node["name"], {})
+        result.append({
+            "node": node["name"],
+            "roles": node["roles"],
+            "is_directory": node["is_directory"],
+            "online": any(protocols.values()) if protocols else False,
+            "uplink": uplink,
+            "downlink": downlink,
+            "total": uplink + downlink,
+        })
+    result.sort(key=lambda item: (-item["total"], item["node"]))
+    return {"seconds": int(seconds), "nodes": result}

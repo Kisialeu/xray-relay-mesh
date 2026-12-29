@@ -31,6 +31,9 @@ Usage:
   ./mesh.sh cdn <plan|apply|destroy>
   ./mesh.sh network
   ./mesh.sh stats tunnel
+  ./mesh.sh circuit build [--output DIR]
+  ./mesh.sh circuit rotate [--output DIR]
+  ./mesh.sh circuit tun [--output DIR]
   ./mesh.sh adguard ui --node NAME
   ./mesh.sh subscription <access|verify>
 
@@ -133,6 +136,30 @@ case "$MESH_CLI_COMMAND" in
         [ "${#MESH_CLI_POSITIONAL[@]}" -eq 1 ] && [ "${MESH_CLI_POSITIONAL[0]}" = tunnel ] \
             || { error "usage: mesh.sh stats tunnel"; exit 1; }
         "$MESH_DIR/bashbuild/components/stats/tunnel.sh" "$INVENTORY"
+        ;;
+    circuit)
+        [ "${#MESH_CLI_POSITIONAL[@]}" -ge 1 ] || { error "usage: mesh.sh circuit <build|rotate|tun> [--output DIR]"; exit 1; }
+        case "${MESH_CLI_POSITIONAL[0]}" in
+            build)
+                # shellcheck source=../scripts/circuit_build.sh
+                source "$BASHBUILD_DIR/scripts/circuit_build.sh"
+                output="${MESH_CLI_OUTPUT:-$CIRCUIT_VAR_DIR}"
+                circuit_build "$INVENTORY" "$output"
+                ;;
+            rotate)
+                # shellcheck source=../scripts/circuit_build.sh
+                source "$BASHBUILD_DIR/scripts/circuit_build.sh"
+                output="${MESH_CLI_OUTPUT:-$CIRCUIT_VAR_DIR}"
+                circuit_rotate "$INVENTORY" "$output"
+                ;;
+            tun)
+                # shellcheck source=../scripts/circuit_tun.sh
+                source "$BASHBUILD_DIR/scripts/circuit_tun.sh"
+                output="${MESH_CLI_OUTPUT:-$CIRCUIT_VAR_DIR}"
+                circuit_tun "$INVENTORY" "$output"
+                ;;
+            *) error "unknown circuit operation: ${MESH_CLI_POSITIONAL[0]}"; exit 1 ;;
+        esac
         ;;
     adguard)
         [ "${#MESH_CLI_POSITIONAL[@]}" -eq 1 ] && [ "${MESH_CLI_POSITIONAL[0]}" = ui ] \

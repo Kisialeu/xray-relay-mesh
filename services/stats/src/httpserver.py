@@ -6,10 +6,16 @@ import time
 from flask import Flask, jsonify, render_template, request
 from sqlalchemy import text
 
+import base64
+import hashlib
+import hmac
+import json
+
 from config import API_TOKEN, HTTP_TIMEOUT, POLL_INTERVAL
 from db import ENGINE
+from inventory import build_catalog
 from poller import poller_status
-from queries import analytics, dashboard, event_rows, health_rows, node_analytics, node_history, node_user_rows, poll_history, summary, traffic_history, user_analytics, user_history, user_history_all, user_rows, user_sessions
+from queries import analytics, circuit_metrics, dashboard, event_rows, health_rows, node_analytics, node_history, node_user_rows, poll_history, summary, traffic_history, user_analytics, user_history, user_history_all, user_rows, user_sessions
 
 
 app = Flask(__name__, static_folder="static", static_url_path="/static", template_folder="templates")
@@ -118,6 +124,51 @@ def api_traffic():
 @require_auth
 def api_nodes():
     return jsonify(health_rows())
+
+
+def _health_online_lookup():
+    """node name -> True if any protocol on that node is healthy."""
+    online = {}
+    for row in health_rows():
+        node = row["node"]
+        ok = bool(row.get("ok"))
+        if ok:
+            online[node] = True
+        else:
+            online.setdefault(node, False)
+    return online
+
+
+@app.get("/api/circuit/catalog")
+@require_auth
+def api_circuit_catalog():
+    """Signed circuit catalog for client-side circuit construction (issue #19).
+
+    Returns nodes with roles, circuit keys, and online status, plus global
+    circuit parameters. The response is signed with HMAC-SHA256 using the
+    stats API token so clients can verify authenticity.
+    """
+    token = API_TOKEN or ""
+    health_online = _health_online_lookup()
+    # health_rows returns per (node, protocol); flatten to node -> online.
+    catalog = build_catalog(health_online, token)
+    return jsonify(catalog)
+
+
+@app.get("/api/circuit/metrics")
+@require_auth
+def api_circuit_metrics():
+    """Tunnel traffic metrics for circuit nodes (issue #19, Phase 8).
+
+    Returns per-node aggregated uplink/downlink over the requested period,
+    tagged with circuit roles and online status. Nodes without a circuit role
+    are omitted.
+    """
+    try:
+        seconds = _bounded_int("seconds", 86400, 3600, MAX_HISTORY_SECONDS)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(circuit_metrics(seconds))
 
 
 @app.get("/api/nodes/<node>/users")
