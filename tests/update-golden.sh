@@ -17,6 +17,8 @@ source "$ROOT_DIR/bashbuild/components/relay/render_config.sh"
 source "$ROOT_DIR/bashbuild/components/xray/render.sh"
 # shellcheck source=../deploy/lib/hysteria_render.sh
 source "$ROOT_DIR/bashbuild/components/xray/hysteria_render.sh"
+# shellcheck source=../deploy/lib/internal_dns_render.sh
+source "$ROOT_DIR/bashbuild/components/xray/internal_dns_render.sh"
 
 inv_validate "$INVENTORY"
 mkdir -p "$OUT_DIR"
@@ -31,5 +33,8 @@ while IFS= read -r node; do
     render_adguard_yaml "$INVENTORY" > "$node_dir/adguard.yaml"
     if [ "$(inv_node_has_hysteria "$INVENTORY" "$node")" = "true" ]; then
         render_hysteria_config "$INVENTORY" "$node" > "$node_dir/hysteria.yaml"
+    fi
+    if [ "$(inv_xray_internal_enabled "$INVENTORY")" = "true" ]; then
+        render_internal_dns_corefile "$INVENTORY" > "$node_dir/internal-dns.Corefile"
     fi
 done < <(inv_node_names "$INVENTORY")

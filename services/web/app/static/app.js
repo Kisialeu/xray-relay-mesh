@@ -155,6 +155,7 @@ function renderQuote(lines) {
 // Whitelisted navigation targets — never constructed from user input
 const NAV_TARGETS = Object.freeze({
   admin:    '/stats/xray',
+  bot:      'https://bot.paravozik.click/',
 });
 
 const CMD_META = Object.freeze({
@@ -178,7 +179,7 @@ const CMD_DETAIL = Object.freeze({
 /** @param {string} key */
 function safeNavigate(key) {
   const target = NAV_TARGETS[key];
-  if (typeof target === 'string' && target.startsWith('/')) {
+  if (typeof target === 'string' && (target.startsWith('/') || target.startsWith('https://'))) {
     window.location.href = target;
   }
 }
@@ -259,6 +260,7 @@ const COMMANDS = Object.freeze(/** @type {Record<string, (arg?: string) => void>
   },
 
   admin()    { safeNavigate('admin'); },
+  bot()      { safeNavigate('bot'); },
   clear()   { outputEl.textContent = ''; },
 
 }));

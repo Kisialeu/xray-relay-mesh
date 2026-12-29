@@ -496,6 +496,8 @@ Global options: `--inventory PATH --dry-run --yes --non-interactive --timeout SE
   first deployment, and optional Hysteria2 configuration
 - [Deployment operations](docs/operations.md) - CLI reference, deployment
   order, network reports, rollback, and node lifecycle
+- [Internal web apps over the VPN](docs/internal-access.md) - internal DNS
+  zone, private-network routing allowlist, and client requirements
 - [Repository boundaries](docs/repository-layout.md) - source tree ownership
   and component responsibilities
 - [Managed deployment transaction](docs/deployment-transaction.md) - staging,

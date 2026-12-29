@@ -7,7 +7,7 @@
 render_xray_env() {
     local file="$1" node="$2"
     local port host priv pub short_id sni
-    local xray_img warp_img adguard_img
+    local xray_img warp_img adguard_img internal_dns_img internal_dns_ip
     local stats_node_port
 
     port=$(inv_node_field "$file" "$node" direct_port)
@@ -19,6 +19,8 @@ render_xray_env() {
     xray_img=$(inv_image_xray "$file")
     warp_img=$(inv_image_warp "$file")
     adguard_img=$(inv_image_adguard "$file")
+    internal_dns_img=$(inv_image_internal_dns "$file")
+    internal_dns_ip=$(inv_xray_internal_dns_ip "$file")
     stats_node_port=$(inv_stats_node_port "$file")
 
     cat << EOF
@@ -31,6 +33,8 @@ REALITY_SNI=${sni}
 XRAY_IMAGE=${xray_img}
 WARP_IMAGE=${warp_img}
 ADGUARD_IMAGE=${adguard_img}
+INTERNAL_DNS_IMAGE=${internal_dns_img}
+INTERNAL_DNS_IP=${internal_dns_ip}
 STATS_NODE_PORT=${stats_node_port}
 EOF
 }
@@ -39,7 +43,7 @@ EOF
 # entirely with jq, driven by inventory fields instead of env vars/CLI args.
 render_xray_config_json() {
     local file="$1" node="$2"
-    local port priv sni short_id dns1 dns2 users_json dns1_cidr
+    local port priv sni short_id dns1 dns2 users_json dns1_cidr internal_networks
 
     port=$(inv_node_field "$file" "$node" direct_port)
     priv=$(inv_xray_private_key "$file")
@@ -49,6 +53,7 @@ render_xray_config_json() {
     dns2=$(inv_xray_dns2 "$file")
     users_json=$(inv_xray_users_json "$file")
     dns1_cidr="${dns1}/32"
+    internal_networks=$(inv_xray_internal_networks_json "$file")
 
     local clients_json
     clients_json=$(jq -c '[.[] | {id: .uuid, email: .email, flow: "xtls-rprx-vision", level: 0}]' <<< "$users_json")
@@ -62,6 +67,7 @@ render_xray_config_json() {
         --arg dns1 "$dns1" \
         --arg dns2 "$dns2" \
         --arg xray_dns1_cidr "$dns1_cidr" \
+        --argjson internal_networks "$internal_networks" \
         '{
           "log": {
             "loglevel": "warning",
@@ -211,28 +217,44 @@ render_xray_config_json() {
           "routing": {
             "domainStrategy": "IPIfNonMatch",
             "domainMatcher": "mph",
-            "rules": [
-              {"type": "field", "inboundTag": ["api-in"], "outboundTag": "api"},
-              {"type": "field", "inboundTag": ["dns-out"], "ip": [$xray_dns1_cidr], "outboundTag": "direct"},
-              {"type": "field", "inboundTag": ["dns-out"], "outboundTag": "warp"},
-              {"type": "field", "inboundTag": ["reality-dest"], "domain": [$sni], "outboundTag": "direct"},
-              {"type": "field", "inboundTag": ["reality-dest"], "outboundTag": "block"},
-              {"type": "field", "ip": ["2000::/3", "fc00::/7", "fe80::/10", "::1/128"], "outboundTag": "block"},
-              {"type": "field", "ip": [$xray_dns1_cidr], "outboundTag": "direct"},
-              {"type": "field", "ip": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16"], "outboundTag": "block"},
-              {"type": "field", "protocol": ["bittorrent"], "network": "tcp,udp", "outboundTag": "block"},
-              {"type": "field", "ip": ["geoip:ru"], "outboundTag": "warp"},
-              {"type": "field", "domain": ["geosite:category-gov-ru"], "outboundTag": "warp"},
-              {"type": "field", "inboundTag": ["vless-in"], "outboundTag": "direct"}
-            ]
+            "rules": (
+              [
+                {"type": "field", "inboundTag": ["api-in"], "outboundTag": "api"},
+                {"type": "field", "inboundTag": ["dns-out"], "ip": [$xray_dns1_cidr], "outboundTag": "direct"},
+                {"type": "field", "inboundTag": ["dns-out"], "outboundTag": "warp"},
+                {"type": "field", "inboundTag": ["reality-dest"], "domain": [$sni], "outboundTag": "direct"},
+                {"type": "field", "inboundTag": ["reality-dest"], "outboundTag": "block"},
+                {"type": "field", "ip": ["2000::/3", "fc00::/7", "fe80::/10", "::1/128"], "outboundTag": "block"},
+                {"type": "field", "ip": [$xray_dns1_cidr], "outboundTag": "direct"}
+              ]
+              + (if ($internal_networks | length) > 0 then
+                  [{"type": "field", "ip": $internal_networks, "outboundTag": "direct"}]
+                else [] end)
+              + [
+                {"type": "field", "ip": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16"], "outboundTag": "block"},
+                {"type": "field", "protocol": ["bittorrent"], "network": "tcp,udp", "outboundTag": "block"},
+                {"type": "field", "ip": ["geoip:ru"], "outboundTag": "warp"},
+                {"type": "field", "domain": ["geosite:category-gov-ru"], "outboundTag": "warp"},
+                {"type": "field", "inboundTag": ["vless-in"], "outboundTag": "direct"}
+              ]
+            )
           }
         }'
 }
 
 render_adguard_yaml() {
     local file="$1"
-    local sni
+    local sni internal_enabled internal_zone internal_dns_ip internal_upstream internal_allow
     sni=$(inv_xray_sni "$file")
+    internal_enabled=$(inv_xray_internal_enabled "$file")
+    internal_zone=$(inv_xray_internal_zone "$file")
+    internal_dns_ip=$(inv_xray_internal_dns_ip "$file")
+    internal_upstream=""
+    internal_allow=""
+    if [ "$internal_enabled" = true ]; then
+        internal_upstream=$'\n'"    - \"[/${internal_zone}/]${internal_dns_ip}\""
+        internal_allow=$'\n'"  - \"@@||${internal_zone}^\""
+    fi
 
     cat << EOF
 http:
@@ -260,7 +282,7 @@ dns:
     - 8.8.8.8
     - tcp://94.140.14.140
     - tcp://unfiltered.adguard-dns.com
-    - 8.8.4.4
+    - 8.8.4.4${internal_upstream}
   upstream_dns_file: ""
   bootstrap_dns:
     - 1.1.1.1
@@ -312,7 +334,7 @@ filters:
     name: StevenBlack Unified hosts
     id: 105
 
-user_rules:
+user_rules:${internal_allow}
   - "@@||${sni}^"
   - "@@||www.googletagmanager.com^"
   - "@@||telemetry.individual.githubcopilot.com^"

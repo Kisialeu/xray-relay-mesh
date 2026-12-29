@@ -1,0 +1,9 @@
+home.internal {
+    bind 0.0.0.0
+    hosts {
+        10.20.0.5 info.home.internal
+        fallthrough
+    }
+    forward . 1.1.1.1 1.0.0.1
+    errors
+}

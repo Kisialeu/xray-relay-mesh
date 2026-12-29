@@ -120,6 +120,8 @@ mesh_command_render() {
             source "$MESH_DIR/bashbuild/components/xray/render.sh"
             # shellcheck source=../components/xray/hysteria_render.sh
             source "$MESH_DIR/bashbuild/components/xray/hysteria_render.sh"
+            # shellcheck source=../components/xray/internal_dns_render.sh
+            source "$MESH_DIR/bashbuild/components/xray/internal_dns_render.sh"
             # shellcheck source=../components/xray/stage.sh
             source "$MESH_DIR/bashbuild/components/xray/stage.sh"
             xray_render_stage "$inventory" "$node" "$output"
@@ -262,6 +264,7 @@ mesh_command_network() {
     if [ -n "$web_domain" ] && [ -n "$stats_master" ]; then
         master_ip=$(jq -r --arg n "$stats_master" '.nodes[] | select(.name == $n) | .host // ""' "$inventory")
         dns_lines+="$(mesh_network_zone_of "$web_domain")|$web_domain|A -> $master_ip|stats web dashboard ($stats_master)"$'\n'
+        dns_lines+="$(mesh_network_zone_of "bot.$web_domain")|bot.$web_domain|A -> $master_ip|nanobot WebUI behind stats web nginx ($stats_master)"$'\n'
     fi
 
     local subs_domain

@@ -1,11 +1,12 @@
 {
    "_comment": "Relay port for reaching a node is always relay_port_base + node.id, the SAME on every other node - deterministic and collision-free as nodes are added. id is permanent once assigned; never reuse an id after removing a node.",
    "images": {
-      "_comment": "Container image refs for the xray stack (xray/warp/adguard/hysteria). :latest by default; pin to a version tag or digest (e.g. \"teddysun/xray@sha256:<digest>\") for reproducible deploys. Rendered into each node's .env.",
+      "_comment": "Container image refs for the xray stack (xray/warp/adguard/hysteria/internal-dns). :latest by default; pin to a version tag or digest (e.g. \"teddysun/xray@sha256:<digest>\") for reproducible deploys. Rendered into each node's .env.",
       "xray": "teddysun/xray:latest",
       "warp": "caomingjun/warp:latest",
       "adguard": "adguard/adguardhome:latest",
-      "hysteria": "tobyxdd/hysteria:latest"
+      "hysteria": "tobyxdd/hysteria:latest",
+      "internal_dns": "coredns/coredns:1.12.0"
    },
    "relay_port_base": 8442,
    "resolvers": {

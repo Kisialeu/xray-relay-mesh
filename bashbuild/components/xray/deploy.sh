@@ -17,24 +17,29 @@ source "$COMPONENT_XRAY_DIR/../../lib/compose.sh"
 source "$COMPONENT_XRAY_DIR/render.sh"
 # shellcheck source=hysteria_render.sh
 source "$COMPONENT_XRAY_DIR/hysteria_render.sh"
+# shellcheck source=internal_dns_render.sh
+source "$COMPONENT_XRAY_DIR/internal_dns_render.sh"
 # shellcheck source=stage.sh
 source "$COMPONENT_XRAY_DIR/stage.sh"
 # shellcheck source=verify.sh
 source "$COMPONENT_XRAY_DIR/verify.sh"
 
 xray_apply_services() {
-    local host="$1" deploy_dir="$2" hysteria_enabled="$3" mode="$4"
+    local host="$1" deploy_dir="$2" hysteria_enabled="$3" internal_enabled="$4" mode="$5"
     local -a services=(adguard-home warp xray)
     [ "$hysteria_enabled" != true ] || services+=(hysteria)
+    [ "$internal_enabled" != true ] || services+=(internal-dns)
     xray_remove_disabled_hysteria "$host" "$deploy_dir" "$hysteria_enabled" || return 1
+    xray_remove_disabled_internal_dns "$host" "$deploy_dir" "$internal_enabled" || return 1
     compose_apply "$host" "$deploy_dir" "$mode" "${services[@]}"
 }
 
 xray_deploy_one() {
     local inventory="$1" node="$2" host stage_dir="" run_id local_digest remote_digest
-    local hysteria_enabled rc=0 changed=1 result had_previous=0
+    local hysteria_enabled internal_enabled rc=0 changed=1 result had_previous=0
     host=$(inv_node_field "$inventory" "$node" host)
     hysteria_enabled=$(inv_node_has_hysteria "$inventory" "$node")
+    internal_enabled=$(inv_xray_internal_enabled "$inventory")
     mesh_resolve_ssh "$inventory" "$node"
     stage_create stage_dir xray
     xray_render_stage "$inventory" "$node" "$stage_dir"
@@ -57,22 +62,23 @@ xray_deploy_one() {
 
     if [ "$rc" -eq 0 ] && [ "$changed" -eq 0 ]; then
         info "$node ($host): Xray is unchanged; recreating containers"
-        xray_apply_services "$host" "$XRAY_DEPLOY_DIR" "$hysteria_enabled" none || rc=1
-        [ "$rc" -ne 0 ] || xray_verify "$host" "$hysteria_enabled" || rc=1
+        xray_apply_services "$host" "$XRAY_DEPLOY_DIR" "$hysteria_enabled" "$internal_enabled" none || rc=1
+        [ "$rc" -ne 0 ] || xray_verify "$host" "$hysteria_enabled" "$internal_enabled" || rc=1
     fi
 
     if [ "$rc" -eq 0 ] && [ "$changed" -eq 1 ]; then
         remote_backup_managed "$host" "$XRAY_DEPLOY_DIR" "$run_id" || rc=1
         [ "$rc" -ne 0 ] || remote_promote_stage "$host" "$XRAY_DEPLOY_DIR" "$run_id" || rc=1
         [ "$rc" -ne 0 ] || xray_sync_system_hooks "$host" "$XRAY_DEPLOY_DIR" || rc=1
-        [ "$rc" -ne 0 ] || xray_apply_services "$host" "$XRAY_DEPLOY_DIR" "$hysteria_enabled" pull || rc=1
-        [ "$rc" -ne 0 ] || xray_verify "$host" "$hysteria_enabled" || rc=1
+        [ "$rc" -ne 0 ] || xray_apply_services "$host" "$XRAY_DEPLOY_DIR" "$hysteria_enabled" "$internal_enabled" pull || rc=1
+        [ "$rc" -ne 0 ] || xray_verify "$host" "$hysteria_enabled" "$internal_enabled" || rc=1
         if [ "$rc" -ne 0 ]; then
             error "$node ($host): Xray apply failed; restoring managed backup"
             if remote_restore_backup "$host" "$XRAY_DEPLOY_DIR" "$run_id"; then
                 hysteria_enabled=$(xray_remote_hysteria_enabled "$host" "$XRAY_DEPLOY_DIR" || printf 'false\n')
+                internal_enabled=$(xray_remote_internal_dns_enabled "$host" "$XRAY_DEPLOY_DIR" || printf 'false\n')
                 xray_sync_system_hooks "$host" "$XRAY_DEPLOY_DIR" >/dev/null 2>&1 || true
-                xray_apply_services "$host" "$XRAY_DEPLOY_DIR" "$hysteria_enabled" none >/dev/null 2>&1 || true
+                xray_apply_services "$host" "$XRAY_DEPLOY_DIR" "$hysteria_enabled" "$internal_enabled" none >/dev/null 2>&1 || true
                 [ "$had_previous" -eq 1 ] || xray_cleanup_failed_initial "$host" "$XRAY_DEPLOY_DIR" >/dev/null 2>&1 || true
             fi
         else
@@ -109,7 +115,7 @@ xray_deploy_target() {
 }
 
 xray_rollback_one() {
-    local inventory="$1" node="$2" host backup_run lock_id hysteria_enabled rc=0
+    local inventory="$1" node="$2" host backup_run lock_id hysteria_enabled internal_enabled rc=0
     mesh_check_local_deps
     inv_validate "$inventory" || return 1
     inv_node_exists "$inventory" "$node" || { error "node not found: $node"; return 1; }
@@ -127,9 +133,12 @@ REMOTE
     if [ "$rc" -eq 0 ]; then
         hysteria_enabled=$(xray_remote_hysteria_enabled "$host" "$XRAY_DEPLOY_DIR") || rc=1
     fi
+    if [ "$rc" -eq 0 ]; then
+        internal_enabled=$(xray_remote_internal_dns_enabled "$host" "$XRAY_DEPLOY_DIR") || rc=1
+    fi
     [ "$rc" -ne 0 ] || xray_sync_system_hooks "$host" "$XRAY_DEPLOY_DIR" || rc=1
-    [ "$rc" -ne 0 ] || xray_apply_services "$host" "$XRAY_DEPLOY_DIR" "$hysteria_enabled" none || rc=1
-    [ "$rc" -ne 0 ] || xray_verify "$host" "$hysteria_enabled" || rc=1
+    [ "$rc" -ne 0 ] || xray_apply_services "$host" "$XRAY_DEPLOY_DIR" "$hysteria_enabled" "$internal_enabled" none || rc=1
+    [ "$rc" -ne 0 ] || xray_verify "$host" "$hysteria_enabled" "$internal_enabled" || rc=1
     remote_lock_release "$host" "$XRAY_DEPLOY_DIR" "$lock_id" >/dev/null 2>&1 || true
     if [ "$rc" -eq 0 ]; then
         success "$node ($host): Xray rollback completed"

@@ -22,6 +22,21 @@ services:
       xray-net:
         ipv4_address: 172.29.0.10
 
+  # Only started when COMPOSE_PROFILES includes internal-dns (rendered when
+  # xray.internal.enabled=true in inventory.json). Authoritative only for the
+  # configured internal zone; AdGuard Home forwards that zone here and the
+  # port is never published on the host.
+  internal-dns:
+    image: ${INTERNAL_DNS_IMAGE:-coredns/coredns:1.12.0}
+    container_name: internal-dns
+    restart: always
+    profiles: ["internal-dns"]
+    volumes:
+      - ./internal-dns/Corefile:/etc/coredns/Corefile:ro
+    networks:
+      xray-net:
+        ipv4_address: ${INTERNAL_DNS_IP:-172.29.0.11}
+
   warp:
     image: ${WARP_IMAGE:-caomingjun/warp:latest}
     container_name: warp

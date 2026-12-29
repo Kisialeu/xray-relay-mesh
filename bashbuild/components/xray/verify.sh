@@ -70,11 +70,21 @@ sudo docker compose --profile hysteria rm -sf hysteria
 REMOTE
 }
 
+xray_remove_disabled_internal_dns() {
+    local host="$1" deploy_dir="$2" internal_enabled="$3"
+    [ "$internal_enabled" = true ] && return 0
+    remote_bash "$host" "$deploy_dir" <<'REMOTE'
+set -euo pipefail
+cd "$1"
+sudo docker compose --profile internal-dns rm -sf internal-dns
+REMOTE
+}
+
 xray_cleanup_failed_initial() {
     local host="$1" deploy_dir="$2"
     remote_bash "$host" "$deploy_dir" <<'REMOTE'
 set -euo pipefail
-sudo docker rm -f xray warp adguard-home hysteria >/dev/null 2>&1 || true
+sudo docker rm -f xray warp adguard-home hysteria internal-dns >/dev/null 2>&1 || true
 sudo docker network rm xray-node_xray-net >/dev/null 2>&1 || true
 REMOTE
 }
@@ -90,10 +100,22 @@ fi
 REMOTE
 }
 
+xray_remote_internal_dns_enabled() {
+    local host="$1" deploy_dir="$2"
+    remote_bash "$host" "$deploy_dir/.env" <<'REMOTE'
+if grep -Eq '^COMPOSE_PROFILES=(.*,)?internal-dns(,.*)?$' "$1" 2>/dev/null; then
+    printf 'true\n'
+else
+    printf 'false\n'
+fi
+REMOTE
+}
+
 xray_verify() {
-    local host="$1" hysteria_enabled="$2" timeout="${MESH_TIMEOUT:-120}"
+    local host="$1" hysteria_enabled="$2" internal_enabled="$3" timeout="${MESH_TIMEOUT:-120}"
     local -a containers=(adguard-home warp xray)
     [ "$hysteria_enabled" != true ] || containers+=(hysteria)
+    [ "$internal_enabled" != true ] || containers+=(internal-dns)
     compose_wait_healthy "$host" "${MESH_TIMEOUT:-120}" "${containers[@]}" || return 1
     remote_bash "$host" "$timeout" <<'REMOTE'
 set -euo pipefail

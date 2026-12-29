@@ -68,7 +68,7 @@ assert_not_equal() {
     pass "$description"
 }
 
-printf '1..53\n'
+printf '1..60\n'
 assert_success "inventory validation: two nodes" inv_validate "$ROOT_DIR/configs/examples/inventory.2node.json"
 assert_success "inventory validation: three nodes" inv_validate "$ROOT_DIR/configs/examples/inventory.3node.json"
 
@@ -85,6 +85,47 @@ assert_failure "production inventory rejects latest images" inv_validate "$TEST_
 assert_failure "CLI rejects unknown commands" env INVENTORY="$ROOT_DIR/configs/examples/inventory.2node.json" "$ROOT_DIR/mesh.sh" unknown-command
 compare_golden_inventory "$ROOT_DIR/configs/examples/inventory.2node.json"
 compare_golden_inventory "$ROOT_DIR/configs/examples/inventory.3node.json"
+
+jq '.xray.internal.records[0].name = "info.other.internal"' \
+    "$ROOT_DIR/configs/examples/inventory.3node.json" > "$TEST_TMP/internal-outside-zone.json"
+assert_failure "inventory rejects internal records outside the zone" inv_validate "$TEST_TMP/internal-outside-zone.json"
+
+jq '.xray.internal.dns_ip = "172.29.0.10"' \
+    "$ROOT_DIR/configs/examples/inventory.3node.json" > "$TEST_TMP/internal-adguard-ip.json"
+assert_failure "inventory rejects internal dns_ip colliding with AdGuard" inv_validate "$TEST_TMP/internal-adguard-ip.json"
+
+jq '.xray.internal.networks = ["10.20.0.0/33"]' \
+    "$ROOT_DIR/configs/examples/inventory.3node.json" > "$TEST_TMP/internal-bad-cidr.json"
+assert_failure "inventory rejects invalid internal network CIDR" inv_validate "$TEST_TMP/internal-bad-cidr.json"
+
+internal_render="$TEST_TMP/internal-render"
+assert_success "normalized render stages internal-dns from xray.internal" \
+    "$ROOT_DIR/mesh.sh" render xray --node suomi --output "$internal_render" \
+    --inventory "$ROOT_DIR/configs/examples/inventory.3node.json"
+jq -e '
+    (.routing.rules | to_entries | map(select(.value.ip == ["10.20.0.0/24"]) | .key)) as $allow
+    | (.routing.rules | to_entries | map(select(.value.ip == ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16"]) | .key)) as $block
+    | ($allow | length) == 1 and ($block | length) == 1 and $allow[0] < $block[0]
+      and .routing.rules[$allow[0]].outboundTag == "direct"
+' "$internal_render/config/config.json" >/dev/null \
+    && grep -F '    - "[/home.internal/]172.29.0.11"' "$internal_render/adguard/conf/AdGuardHome.yaml" >/dev/null \
+    && grep -F '  - "@@||home.internal^"' "$internal_render/adguard/conf/AdGuardHome.yaml" >/dev/null \
+    && grep -F '10.20.0.5 info.home.internal' "$internal_render/internal-dns/Corefile" >/dev/null \
+    && grep -Fx 'COMPOSE_PROFILES=internal-dns' "$internal_render/.env" >/dev/null \
+    && grep -Fx 'INTERNAL_DNS_IP=172.29.0.11' "$internal_render/.env" >/dev/null \
+    || fail "xray.internal renders direct route rule, AdGuard zone forward, and CoreDNS Corefile"
+pass "xray.internal renders direct route rule, AdGuard zone forward, and CoreDNS Corefile"
+
+disabled_render="$TEST_TMP/internal-render-disabled"
+assert_success "normalized render without xray.internal" \
+    "$ROOT_DIR/mesh.sh" render xray --node suomi --output "$disabled_render" \
+    --inventory "$ROOT_DIR/configs/examples/inventory.2node.json"
+[ ! -e "$disabled_render/internal-dns/Corefile" ] \
+    && ! grep -F 'home.internal' "$disabled_render/adguard/conf/AdGuardHome.yaml" >/dev/null \
+    && ! grep -F '10.20.0.0/24' "$disabled_render/config/config.json" >/dev/null \
+    && grep -Fx 'COMPOSE_PROFILES=' "$disabled_render/.env" >/dev/null \
+    || fail "disabled xray.internal leaves routing, AdGuard, and profiles unchanged"
+pass "disabled xray.internal leaves routing, AdGuard, and profiles unchanged"
 
 jq '
     .xray.reality.public_key = "fixture-public-key"
