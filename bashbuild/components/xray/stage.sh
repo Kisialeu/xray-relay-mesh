@@ -10,6 +10,8 @@ xray_render_stage() {
     render_hysteria_env "$inventory" "$node" >> "$stage_dir/.env"
     render_xray_config_json "$inventory" "$node" > "$stage_dir/config/config.json"
     render_adguard_yaml "$inventory" > "$stage_dir/adguard/conf/AdGuardHome.yaml"
+    # shellcheck source=render_circuit.sh
+    source "$COMPONENT_XRAY_DIR/render_circuit.sh"
     cp "$MESH_DIR/services/xray/entrypoint.sh" "$stage_dir/entrypoint.sh"
     cp "$MESH_DIR/services/xray/stats.py" "$stage_dir/stats.py"
     cp "$MESH_DIR/services/xray/compose.yml" "$stage_dir/docker-compose.yml"

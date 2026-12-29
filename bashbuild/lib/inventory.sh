@@ -298,6 +298,8 @@ inv_validate() {
         fi
     fi
 
+    inv_validate_circuit "$file" || return 1
+
     return 0
 }
 
@@ -539,3 +541,123 @@ inv_protocol_node_names() {
 
 inv_node_has_hysteria()  { inv_node_has_protocol "$1" "$2" hysteria; }
 inv_hysteria_node_names() { inv_protocol_node_names "$1" hysteria; }
+
+# ---- circuit mesh (issue #19: multi-hop VPN mesh with Tor-like circuit routing) ----
+# Node roles: guard, middle, exit, directory. A node may have multiple roles.
+# circuit_key: base64-encoded public key used to encrypt the onion layer for this node.
+# is_directory: node hosts the signed circuit catalog endpoint.
+# circuit: global circuit parameters (length, rotation interval, selection rules).
+
+inv_node_roles() {
+    local file="$1" name="$2"
+    jq -r --arg n "$name" '(.nodes[] | select(.name == $n) | (.role // []) | .[]) // empty' "$file"
+}
+
+inv_node_circuit_key() {
+    local file="$1" name="$2"
+    jq -r --arg n "$name" '(.nodes[] | select(.name == $n) | .circuit_key // "") // ""' "$file"
+}
+
+inv_node_is_directory() {
+    local file="$1" name="$2"
+    jq -r --arg n "$name" '(.nodes[] | select(.name == $n) | .is_directory // false)' "$file"
+}
+
+inv_directory_nodes() {
+    local file="$1"
+    jq -r '.nodes[] | select(.is_directory == true) | .name' "$file"
+}
+
+inv_circuit_length() { jq -r '.circuit.length // 3' "$1"; }
+inv_circuit_rotation_seconds() { jq -r '.circuit.rotation_seconds // 600' "$1"; }
+inv_circuit_guard_selection() { jq -r '.circuit.guard_selection // "random"' "$1"; }
+inv_circuit_middle_selection() { jq -r '.circuit.middle_selection // "random"' "$1"; }
+inv_circuit_exit_selection() { jq -r '.circuit.exit_selection // "random"' "$1"; }
+inv_circuit_min_uptime_hours() { jq -r '.circuit.min_uptime_hours // 24' "$1"; }
+
+# Circuit node selectors by role - names of nodes with the given role, one per line.
+inv_circuit_guard_nodes() { inv_protocol_role_nodes "$1" guard; }
+inv_circuit_middle_nodes() { inv_protocol_role_nodes "$1" middle; }
+inv_circuit_exit_nodes() { inv_protocol_role_nodes "$1" exit; }
+
+inv_protocol_role_nodes() {
+    local file="$1" role="$2"
+    jq -r --arg r "$role" '.nodes[] | select((.role // []) | index($r)) | .name' "$file"
+}
+
+# Validates circuit-related inventory fields. Called from inv_validate.
+inv_validate_circuit() {
+    local file="$1"
+    local bad_roles bad_key bad_dir
+
+    bad_roles=$(jq -r '
+        .nodes[]
+        | select(.role != null)
+        | select(
+            if (.role | type) == "array" then
+                ([.role[] | type == "string"] | all | not)
+                or ((.role - ["guard", "middle", "exit", "directory"]) | length) > 0
+            else
+                true
+            end
+        )
+        | .name
+    ' "$file")
+    if [ -n "$bad_roles" ]; then
+        error "node(s) role must be an array of guard/middle/exit/directory: $bad_roles"
+        return 1
+    fi
+
+    bad_key=$(jq -r '
+        .nodes[]
+        | select(.circuit_key != null)
+        | select(
+            if (.circuit_key | type) == "string" then
+                (.circuit_key | test("^[A-Za-z0-9+/]*={0,2}$") | not)
+            else
+                true
+            end
+        )
+        | .name
+    ' "$file")
+    if [ -n "$bad_key" ]; then
+        error "node(s) circuit_key must be base64-encoded: $bad_key"
+        return 1
+    fi
+
+    bad_dir=$(jq -r '
+        .nodes[]
+        | select(.is_directory != null)
+        | select((.is_directory | type) != "boolean")
+        | .name
+    ' "$file")
+    if [ -n "$bad_dir" ]; then
+        error "node(s) is_directory must be a boolean: $bad_dir"
+        return 1
+    fi
+
+    local dir_count
+    dir_count=$(jq -r '[.nodes[] | select(.is_directory == true)] | length' "$file")
+    if [ "$dir_count" -gt 1 ]; then
+        error "at most one node may have is_directory=true"
+        return 1
+    fi
+
+    if jq -e '.circuit != null' "$file" >/dev/null 2>&1; then
+        jq -e '
+            .circuit
+            | type == "object"
+            and ((.length // 3) | type == "number" and floor == . and . >= 2 and . <= 10)
+            and ((.rotation_seconds // 600) | type == "number" and floor == . and . >= 60)
+            and ((.guard_selection // "random") | IN("random", "round_robin", "latency"))
+            and ((.middle_selection // "random") | IN("random", "round_robin", "latency"))
+            and ((.exit_selection // "random") | IN("random", "round_robin", "latency"))
+            and ((.min_uptime_hours // 24) | type == "number" and floor == . and . >= 1)
+        ' "$file" >/dev/null 2>&1 || {
+            error "circuit object is invalid: length 2-10, rotation_seconds >= 60, selection in random/round_robin/latency, min_uptime_hours >= 1"
+            return 1
+        }
+    fi
+
+    return 0
+}

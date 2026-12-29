@@ -75,6 +75,14 @@
          }
       ]
    },
+   "circuit": {
+      "length": 3,
+      "rotation_seconds": 600,
+      "guard_selection": "random",
+      "middle_selection": "random",
+      "exit_selection": "random",
+      "min_uptime_hours": 24
+   },
    "nodes": [
       {
          "id": 1,
@@ -84,7 +92,10 @@
          "direct_port": 443,
          "ssh_user": "root",
          "ssh_key": "~/.ssh/my_custom_key",
-         "is_relay_entry": true
+         "is_relay_entry": true,
+         "role": ["guard", "directory"],
+         "circuit_key": "cGxhY2Vob2xkZXItZ3VhcmQta2V5",
+         "is_directory": true
       },
       {
          "id": 2,
@@ -94,7 +105,9 @@
          "direct_port": 443,
          "ssh_user": "root",
          "ssh_key": "~/.ssh/my_custom_key",
-         "is_relay_entry": false
+         "is_relay_entry": false,
+         "role": ["middle"],
+          "circuit_key": "cGxhY2Vob2xkZXItbWlkZGxlLWtleQ=="
       },
        {
          "id": 3,
@@ -110,7 +123,9 @@
            "hysteria"
          ],
          "tls_domain": "kz.paravozik.click",
-         "hysteria_stats_secret": "d7568b58d0774f3c92c41a3fcbde2d79c2325c6e6fec1a7c08d4d8ab00751d92"
+         "hysteria_stats_secret": "d7568b58d0774f3c92c41a3fcbde2d79c2325c6e6fec1a7c08d4d8ab00751d92",
+         "role": ["exit"],
+          "circuit_key": "cGxhY2Vob2xkZXItZXhpdC1rZXk="
        }
    ]
 }
