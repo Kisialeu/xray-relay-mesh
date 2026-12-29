@@ -542,6 +542,46 @@ inv_protocol_node_names() {
 inv_node_has_hysteria()  { inv_node_has_protocol "$1" "$2" hysteria; }
 inv_hysteria_node_names() { inv_protocol_node_names "$1" hysteria; }
 
+# ---- circuit inter-hop (issue #19, Phase 5: HAProxy inter-hop forwarding) ----
+# Each node's HAProxy listens on its own relay port (relay_port_base + self.id)
+# as circuit-in, and can forward to any other node's relay port as circuit-out.
+# Targets are dynamic (set by circuit build / rotation), so we render all
+# possible circuit-out backends and a default circuit-in frontend.
+
+# Relay port for reaching $name as a circuit hop = relay_port_base + $name's id.
+# Same as inv_relay_port, kept as a separate name for circuit-readability.
+inv_circuit_in_port() {
+    inv_relay_port "$1" "$2"
+}
+
+# Prints "target_name target_host target_relay_port" for every node EXCEPT $2,
+# one per line - these are all possible circuit-out targets from $2.
+inv_circuit_inter_hop_targets() {
+    local file="$1" self="$2"
+    local base
+    base=$(inv_relay_port_base "$file")
+    jq -r --arg self "$self" --argjson base "$base" '
+        .nodes[]
+        | select(.name != $self)
+        | "\(.name) \(.host) \(.id + $base)"
+    ' "$file"
+}
+
+# The default circuit-out target from $2: the first node with role "middle" or
+# "exit" (in inventory order), excluding $2 itself. Used as the HAProxy default
+# backend when no explicit relay target has been set.
+inv_circuit_default_target() {
+    local file="$1" self="$2"
+    local base
+    base=$(inv_relay_port_base "$file")
+    jq -r --arg self "$self" --argjson base "$base" '
+        .nodes[]
+        | select(.name != $self)
+        | select((.role // []) | index("middle") or index("exit"))
+        | "\(.name) \(.host) \(.id + $base)"
+    ' "$file" | head -n 1
+}
+
 # ---- circuit mesh (issue #19: multi-hop VPN mesh with Tor-like circuit routing) ----
 # Node roles: guard, middle, exit, directory. A node may have multiple roles.
 # circuit_key: base64-encoded public key used to encrypt the onion layer for this node.

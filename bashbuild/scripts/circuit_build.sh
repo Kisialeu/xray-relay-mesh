@@ -18,10 +18,10 @@
 set -uo pipefail
 
 CIRCUIT_BUILD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../../lib/common.sh
-source "$CIRCUIT_BUILD_DIR/../../lib/common.sh"
-# shellcheck source=../../lib/inventory.sh
-source "$CIRCUIT_BUILD_DIR/../../lib/inventory.sh"
+# shellcheck source=../lib/common.sh
+source "$CIRCUIT_BUILD_DIR/../lib/common.sh"
+# shellcheck source=../lib/inventory.sh
+source "$CIRCUIT_BUILD_DIR/../lib/inventory.sh"
 
 # Default output root for built circuits.
 : "${CIRCUIT_VAR_DIR:=$MESH_DIR/var/circuit}"
@@ -196,6 +196,42 @@ circuit_build() {
     chmod 0600 "$output/circuit.json"
     success "circuit $circuit_id built: $g_name -> $m_name -> $e_name (output: $output/circuit.json)"
     printf '%s\n' "$output/circuit.json"
+}
+
+# Rotate the circuit: rebuild circuit.json if rotation_seconds has elapsed
+# since the last build. Reuses circuit_build() for the actual construction.
+# Prints the new circuit path on rotation, or the existing path if not due.
+circuit_rotate() {
+    local inventory="$1" output="$2"
+    local circuit_json built_at rotation now elapsed
+
+    circuit_json="$output/circuit.json"
+    [ -f "$circuit_json" ] || {
+        info "no existing circuit at $circuit_json; building fresh"
+        circuit_build "$inventory" "$output"
+        return $?
+    }
+
+    rotation=$(inv_circuit_rotation_seconds "$inventory")
+    built_at=$(jq -r '.built_at // empty' "$circuit_json")
+    [ -n "$built_at" ] || {
+        warn "circuit.json missing built_at; rebuilding"
+        circuit_build "$inventory" "$output"
+        return $?
+    }
+
+    now=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+    elapsed=$(( $(date -u -d "$now" '+%s') - $(date -u -d "$built_at" '+%s') ))
+    if [ "$elapsed" -lt "$rotation" ]; then
+        local remaining
+        remaining=$(( rotation - elapsed ))
+        info "circuit not due for rotation: ${remaining}s remaining (rotation every ${rotation}s)"
+        printf '%s\n' "$circuit_json"
+        return 0
+    fi
+
+    info "circuit rotation due (${elapsed}s elapsed >= ${rotation}s rotation interval); rebuilding"
+    circuit_build "$inventory" "$output"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

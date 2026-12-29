@@ -58,6 +58,23 @@ def master_node():
 
 # ---- circuit catalog (issue #19) ----
 
+def circuit_node_defs():
+    """Inventory nodes that participate in the circuit mesh (any circuit role
+    or is_directory=true), with their roles for per-node metrics."""
+    inv = load_raw_inventory()
+    result = []
+    for node in inv.get("nodes", []):
+        roles = node.get("role") or []
+        is_directory = bool(node.get("is_directory", False))
+        if roles or is_directory:
+            result.append({
+                "name": node["name"],
+                "roles": roles,
+                "is_directory": is_directory,
+            })
+    return result
+
+
 def circuit_params():
     """Return the global circuit parameters from the inventory, with defaults."""
     inv = load_raw_inventory()

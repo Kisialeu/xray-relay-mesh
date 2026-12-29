@@ -46,6 +46,41 @@ backend relay_out_${peer_name}
 EOF
 }
 
+# Circuit inter-hop blocks (issue #19, Phase 5).
+# circuit-in: frontend on self's relay port (base + self.id) accepting
+# connections from the previous hop. circuit-out: backend forwarding to
+# the next hop's relay port on the next hop's host.
+
+render_haproxy_circuit_in_block() {
+    local self="$1" relay_port="$2" default_target="$3"
+    local tgt_name
+    tgt_name="${default_target%% *}"
+
+    cat << EOF
+
+frontend circuit_in_${self}
+    mode tcp
+    bind *:${relay_port}
+    timeout client 600s
+    default_backend circuit_out_${tgt_name}
+
+EOF
+}
+
+render_haproxy_circuit_out_block() {
+    local target_name="$1" target_host="$2" target_port="$3"
+    cat << EOF
+
+backend circuit_out_${target_name}
+    mode tcp
+    option tcp-check
+    tcp-check connect
+    server ${target_name} ${target_host}:${target_port} check inter 10s fall 3 rise 2 resolvers dns_resolver resolve-prefer ipv4 init-addr none
+    timeout server 600s
+    timeout connect 10s
+EOF
+}
+
 render_haproxy_stats_block() {
     local self="$1" node_port="$2" public_port="$3" token="$4" rate_period="$5" rate_requests="$6" allowed_sources="$7"
     cat << EOF
@@ -91,6 +126,30 @@ render_haproxy_cfg() {
     while read -r name host port relay_port; do
         render_haproxy_peer_block "$name" "$host" "$port" "$relay_port"
     done < <(inv_peers_of "$file" "$self")
+
+    # Circuit inter-hop (Phase 5): circuit-in frontend on self's relay port
+    # (base + self.id) forwards to the next hop's relay port. Only guard and
+    # middle nodes forward to another relay port; exit nodes terminate the
+    # circuit at Xray (circuit-out freedom) so they get no circuit-in HAProxy
+    # frontend.
+    local is_guard_or_middle
+    is_guard_or_middle=$(jq -r --arg n "$self" '
+        (.nodes[] | select(.name == $n) | (.role // []) | index("guard") or index("middle")) // false
+    ' "$file")
+    if [ "$is_guard_or_middle" = "true" ]; then
+        local self_relay_port default_target
+        self_relay_port=$(inv_circuit_in_port "$file" "$self")
+        default_target=$(inv_circuit_default_target "$file" "$self")
+        if [ -n "$default_target" ]; then
+            render_haproxy_circuit_in_block "$self" "$self_relay_port" "$default_target"
+            local tgt_name tgt_host tgt_port
+            tgt_name="${default_target%% *}"
+            rest="${default_target#* }"
+            tgt_host="${rest%% *}"
+            tgt_port="${rest##* }"
+            render_haproxy_circuit_out_block "$tgt_name" "$tgt_host" "$tgt_port"
+        fi
+    fi
 
     if [ "$(inv_stats_expose_haproxy "$file")" = "true" ]; then
         local token allowed_sources
