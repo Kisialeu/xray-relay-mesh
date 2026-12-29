@@ -97,6 +97,20 @@ Both keys must exist before deployment. Deployment validates them but never gene
 
 - DNS servers used inside the Xray stack. Hysteria uses `dns1` as its UDP resolver.
 
+`xray.internal`
+
+- Optional private-network access, disabled unless `enabled` is `true`.
+- `enabled`: boolean; set `true` to run the internal-dns CoreDNS container.
+- `zone`: internal DNS zone, for example `home.internal`; required when enabled.
+- `dns_ip`: optional fixed `xray-net` address for the resolver, default
+  `172.29.0.11`; must not be `172.29.0.10` (AdGuard Home).
+- `records`: list of `{"name": "<fqdn>", "ip": "<ipv4>"}` static A records;
+  names must end with `.zone`.
+- `networks`: list of IPv4 CIDRs routed `direct` by Xray before the RFC1918
+  block rule.
+- Image override: `images.internal_dns`, default `coredns/coredns:1.12.0`.
+- See `docs/internal-access.md` for the full flow and client steps.
+
 `xray.users`
 
 - List of subscription users.

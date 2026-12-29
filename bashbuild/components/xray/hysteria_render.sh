@@ -24,6 +24,11 @@ render_hysteria_env() {
         secret=$(inv_shared_hysteria_stats_secret "$file")
         port=$(inv_hysteria_stats_port "$file")
     fi
+    # COMPOSE_PROFILES is rendered once here for every optional compose
+    # service; internal-dns joins the same comma-separated list when enabled.
+    if [ "$(inv_xray_internal_enabled "$file")" = "true" ]; then
+        profiles="${profiles:+$profiles,}internal-dns"
+    fi
 
     cat << EOF
 COMPOSE_PROFILES=${profiles}

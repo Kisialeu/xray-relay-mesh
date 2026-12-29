@@ -7,6 +7,18 @@ served by the `stats` service and proxied by Nginx.
 - Flask terminal application code, its template, and frontend assets are grouped under `app/`;
 - Nginx terminates TLS and reverse-proxies the authenticated `/stats/` namespace
   to the loopback-only stats backend;
+- Nginx also serves the nanobot WebUI on `bot.<stats.web_domain>` (same TLS
+  certificate, same htpasswd credentials) and proxies it to `127.0.0.1:8765`
+  on the master node; it needs its own DNS A record and the certbot certificate
+  is expanded with that SAN on deploy. Auth uses an nginx `auth_request` to the
+  Flask endpoint `/internal/bot-auth`, which validates Basic credentials against
+  htpasswd and exchanges them for a signed HttpOnly session cookie (`bot_auth`,
+  30 days). The cookie is needed because iOS Safari does not resend cached
+  Basic credentials on fetch/XHR; later requests authenticate with the cookie
+  and nginx asserts `X-Nanobot-Proxy-Auth` from the validated user. Nanobot
+  trusts that header only from the compose bridge gateway (`trustedProxyAuth`
+  in vps-ai-bot config), so the WebUI skips its own `NANOBOT_WEB_TOKEN`
+  sign-in and the `bot` command prompts once;
 - API requests are rate-limited at Nginx and remain token-authenticated by Flask;
 - the default TLS listener is `127.0.0.1:9093`, so the existing SSH tunnel remains usable.
 
@@ -16,8 +28,8 @@ Application layout:
 app/
   __init__.py       application factory
   __main__.py       Waitress entrypoint
-  auth.py           htpasswd authentication
-  routes.py         page and health routes
+  webauth.py        htpasswd verification and signed session cookies
+  routes.py         page, health, and bot auth routes
   templates/        terminal homepage template
   static/           JavaScript and CSS
 ```

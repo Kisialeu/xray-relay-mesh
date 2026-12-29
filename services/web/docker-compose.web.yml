@@ -7,6 +7,9 @@ services:
     environment:
       WEB_BIND: ${WEB_APP_BIND:-127.0.0.1}
       WEB_PORT: ${WEB_APP_PORT:-9095}
+      HTPASSWD_FILE: /etc/nginx/.htpasswd
+    volumes:
+      - ./htpasswd:/etc/nginx/.htpasswd:ro
 
   stats-web:
     build:

@@ -109,6 +109,39 @@ inv_validate() {
         return 1
     }
 
+    jq -e '
+        def ipv4: "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$";
+        def hostname: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$";
+        (.xray.internal // null) as $internal
+        | if $internal == null then true
+          elif ($internal | type) != "object" then false
+          elif (($internal | keys) - ["dns_ip", "enabled", "networks", "records", "zone"] | length) != 0 then false
+          elif ($internal.enabled | type) != "boolean" then false
+          elif $internal.enabled == false then true
+          else
+            ($internal.zone | type == "string" and length <= 253 and test(hostname)) and
+            (($internal.dns_ip // "172.29.0.11")
+                | type == "string"
+                and test("^172\\.29\\.0\\.([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-4])$")
+                and . != "172.29.0.10") and
+            (($internal.records // []) | type == "array") and
+            all(($internal.records // [])[];
+                type == "object"
+                and ((keys - ["ip", "name"]) | length) == 0
+                and (.name | type == "string" and length <= 253 and test(hostname))
+                and (.name | endswith("." + $internal.zone))
+                and (.ip | type == "string" and test(ipv4))
+            ) and
+            (($internal.networks // []) | type == "array") and
+            all(($internal.networks // [])[];
+                type == "string" and test(ipv4[0:-1] + "/([0-9]|[12][0-9]|3[0-2])$")
+            )
+          end
+    ' "$file" >/dev/null 2>&1 || {
+        error "inventory contains invalid xray.internal block (zone, dns_ip, records, or networks)"
+        return 1
+    }
+
     local dup_ids dup_names
     dup_ids=$(jq -r '[.nodes[].id] | group_by(.) | map(select(length > 1)) | flatten | unique | .[]' "$file")
     if [ -n "$dup_ids" ]; then
@@ -374,6 +407,21 @@ inv_xray_sni()         { jq -r '.xray.reality.sni // "dl.google.com"' "$1"; }
 inv_xray_dns1()        { jq -r '.xray.dns.dns1 // "172.29.0.10"' "$1"; }
 inv_xray_dns2()        { jq -r '.xray.dns.dns2 // "94.140.14.14"' "$1"; }
 
+# ---- xray.internal (optional private-network access, see inventory.json) ----
+# When enabled, every Xray node runs a dedicated CoreDNS container on xray-net
+# that serves static A records for the internal zone, AdGuard Home forwards
+# only that zone to it, and Xray routing sends the internal CIDRs direct
+# before its RFC1918 block rule. Disabled/absent leaves rendered stack as-is.
+inv_xray_internal_enabled() { jq -r 'if .xray.internal.enabled == true then "true" else "false" end' "$1"; }
+inv_xray_internal_zone()    { jq -r '.xray.internal.zone // ""' "$1"; }
+inv_xray_internal_dns_ip()  { jq -r '.xray.internal.dns_ip // "172.29.0.11"' "$1"; }
+inv_xray_internal_records_json() {
+    jq -c 'if .xray.internal.enabled == true then (.xray.internal.records // []) else [] end' "$1"
+}
+inv_xray_internal_networks_json() {
+    jq -c 'if .xray.internal.enabled == true then (.xray.internal.networks // []) else [] end' "$1"
+}
+
 # Raw JSON array of {uuid,email} objects.
 inv_xray_users_json() { jq -c '.xray.users // []' "$1"; }
 
@@ -478,6 +526,7 @@ inv_image_xray()    { jq -r '.images.xray // "teddysun/xray:latest"' "$1"; }
 inv_image_warp()    { jq -r '.images.warp // "caomingjun/warp:latest"' "$1"; }
 inv_image_adguard() { jq -r '.images.adguard // "adguard/adguardhome:latest"' "$1"; }
 inv_image_hysteria() { jq -r '.images.hysteria // "tobyxdd/hysteria:latest"' "$1"; }
+inv_image_internal_dns() { jq -r '.images.internal_dns // "coredns/coredns:1.12.0"' "$1"; }
 
 # ---- hysteria2 (see inventory.json "hysteria" block; per-node "protocols"/"tls_domain") ----
 # Hysteria2 (github.com/apernet/hysteria, image tobyxdd/hysteria) is a

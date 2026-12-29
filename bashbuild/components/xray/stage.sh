@@ -2,8 +2,9 @@
 
 xray_render_stage() {
     local inventory="$1" node="$2" stage_dir="$3"
-    local hysteria_enabled
+    local hysteria_enabled internal_enabled
     hysteria_enabled=$(inv_node_has_hysteria "$inventory" "$node")
+    internal_enabled=$(inv_xray_internal_enabled "$inventory")
 
     mkdir -p "$stage_dir/config" "$stage_dir/adguard/conf" "$stage_dir/system"
     render_xray_env "$inventory" "$node" > "$stage_dir/.env"
@@ -20,6 +21,12 @@ xray_render_stage() {
         mkdir -p "$stage_dir/hysteria"
         render_hysteria_config "$inventory" "$node" > "$stage_dir/hysteria/config.yaml"
         chmod 0600 "$stage_dir/hysteria/config.yaml"
+    fi
+
+    if [ "$internal_enabled" = true ]; then
+        mkdir -p "$stage_dir/internal-dns"
+        render_internal_dns_corefile "$inventory" > "$stage_dir/internal-dns/Corefile"
+        chmod 0644 "$stage_dir/internal-dns/Corefile"
     fi
 
     chmod 0600 "$stage_dir/.env" "$stage_dir/config/config.json"
